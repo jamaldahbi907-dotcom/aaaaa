@@ -1,0 +1,38 @@
+
+name: Windows Ngrok Tunnel
+
+on:
+  workflow_dispatch:
+
+jobs:
+  tunnel:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install ngrok
+        shell: pwsh
+        run: |
+          winget install ngrok -s msstore `
+            --accept-source-agreements `
+            --accept-package-agreements
+
+      - name: Configure ngrok
+        shell: pwsh
+        env:
+          NGROK_AUTHTOKEN: ${{ secrets.NGROK_AUTHTOKEN }}
+        run: |
+          ngrok config add-authtoken $env:NGROK_AUTHTOKEN
+
+      - name: Start local server
+        shell: pwsh
+        run: |
+          Start-Process python -ArgumentList "-m http.server 8000"
+          Start-Sleep -Seconds 5
+
+      - name: Start ngrok tunnel
+        shell: pwsh
+        run: |
+          ngrok http 8000
