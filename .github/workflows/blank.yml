@@ -9,27 +9,30 @@ jobs:
     runs-on: windows-latest
 
     steps:
-      - name: Download ngrok v3
+      - name: Install ngrok
         shell: pwsh
         run: |
-          Invoke-WebRequest `
-            -Uri "https://ngrok-agent.s3.amazonaws.com/ngrok-v3-stable-windows-amd64.zip" `
-            -OutFile "ngrok.zip"
+          winget install ngrok -s msstore --accept-source-agreements --accept-package-agreements
 
-      - name: Extract ngrok
+      - name: Verify ngrok installation
         shell: pwsh
         run: |
-          Expand-Archive -Path ngrok.zip -DestinationPath ngrok -Force
-          .\ngrok\ngrok.exe version
+          $ngrok = Get-Command ngrok -ErrorAction SilentlyContinue
+
+          if (-not $ngrok) {
+            $ngrok = Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WindowsApps" -Filter "ngrok.exe" -ErrorAction SilentlyContinue
+          }
+
+          ngrok version
 
       - name: Authenticate ngrok
         shell: pwsh
         env:
           NGROK_AUTH_TOKEN: ${{ secrets.NGROK_AUTH_TOKEN }}
         run: |
-          .\ngrok\ngrok.exe config add-authtoken $env:NGROK_AUTH_TOKEN
+          ngrok config add-authtoken $env:NGROK_AUTH_TOKEN
 
       - name: Start application tunnel
         shell: pwsh
         run: |
-          .\ngrok\ngrok.exe http 3389
+          ngrok http 3000
