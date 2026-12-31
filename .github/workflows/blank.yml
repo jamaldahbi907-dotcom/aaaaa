@@ -1,66 +1,61 @@
 
-name: Windows Ngrok
+name: Windows 6 Hour Session
 
 on:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   windows:
     runs-on: windows-latest
+    timeout-minutes: 350
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Install ngrok
+      - name: Configure Windows RDP
         shell: pwsh
         run: |
-          winget install ngrok -s msstore `
-            --accept-source-agreements `
-            --accept-package-agreements
+          Set-ItemProperty `
+            -Path "HKLM:\System\CurrentControlSet\Control\Terminal Server" `
+            -Name "fDenyTSConnections" `
+            -Value 0
 
-      - name: Configure ngrok
-        shell: pwsh
-        env:
-          NGROK_AUTHTOKEN: ${{ secrets.NGROK_AUTHTOKEN }}
-        run: |
-          ngrok config add-authtoken $env:NGROK_AUTHTOKEN
+          Set-ItemProperty `
+            -Path "HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp" `
+            -Name "UserAuthentication" `
+            -Value 1
 
-      - name: Start HTTP application
-        shell: pwsh
-        run: |
-          Start-Process python `
-            -ArgumentList "-m http.server 8000"
+          Set-NetFirewallProfile -Profile Domain,Private,Public -Enabled True
 
-      - name: Start ngrok endpoint
+          Write-Host "RDP configured with NLA."
+
+      - name: Print Windows Information
         shell: pwsh
         run: |
-          Start-Process ngrok `
-            -ArgumentList "http 8000"
+          Write-Host "Windows Version:"
+          Get-ComputerInfo | Select-Object WindowsProductName
 
-          Start-Sleep -Seconds 10
-
-          $tunnels = Invoke-RestMethod `
-            http://127.0.0.1:4040/api/tunnels
-
-          $url = $tunnels.tunnels |
+          Write-Host "Private IP:"
+          Get-NetIPAddress -AddressFamily IPv4 |
             Where-Object {
-              $_.public_url -like "https://*"
+              $_.IPAddress -notlike "127.*"
             } |
-            Select-Object -First 1 -ExpandProperty public_url
+            Select-Object IPAddress
 
-          if (-not $url) {
-            throw "Ngrok endpoint unavailable"
-          }
-
-          Write-Host "Public endpoint: $url"
-
-          "## Ngrok Endpoint" >> $env:GITHUB_STEP_SUMMARY
-          "[$url]($url)" >> $env:GITHUB_STEP_SUMMARY
-
-      - name: Keep workflow alive
+      - name: Keep Windows Alive for 6 Hours
         shell: pwsh
         run: |
-          while ($true) {
+          Write-Host "Windows session started."
+
+          $end = (Get-Date).AddHours(6)
+
+          while ((Get-Date) -lt $end) {
             Start-Sleep -Seconds 60
+            Write-Host "Windows session active: $(Get-Date)"
           }
+
+          Write-Host "Six-hour session completed."
