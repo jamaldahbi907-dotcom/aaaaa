@@ -1,5 +1,5 @@
 
-name: Windows + Ngrok
+name: Windows Runner Network Info
 
 on:
   workflow_dispatch:
@@ -10,116 +10,58 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 350
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Configure Administrator
+      - name: Configure RDP Security
         shell: pwsh
         run: |
-          $username = "administrator"
-          $plainPassword = "Admin@123456"
+          Set-ItemProperty `
+            -Path "HKLM:\System\CurrentControlSet\Control\Terminal Server" `
+            -Name "fDenyTSConnections" `
+            -Value 0
 
-          $password = ConvertTo-SecureString `
-            $plainPassword -AsPlainText -Force
+          Set-ItemProperty `
+            -Path "HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp" `
+            -Name "UserAuthentication" `
+            -Value 1
 
-          $user = Get-LocalUser -Name $username `
+          Write-Host "RDP configured with NLA."
+
+      - name: Print Network Information
+        shell: pwsh
+        run: |
+          Write-Host "===== WINDOWS NETWORK INFO ====="
+
+          Write-Host "`nPrivate IP:"
+          Get-NetIPAddress -AddressFamily IPv4 |
+            Where-Object {
+              $_.IPAddress -notlike "127.*"
+            } |
+            Select-Object InterfaceAlias, IPAddress
+
+          Write-Host "`nPublic IP:"
+          try {
+            $ip = Invoke-RestMethod `
+              -Uri "https://api.ipify.org"
+            Write-Host $ip
+          }
+          catch {
+            Write-Host "Public IP unavailable"
+          }
+
+          Write-Host "`nRDP port:"
+          Get-NetTCPConnection -LocalPort 3389 `
+            -State Listen `
             -ErrorAction SilentlyContinue
 
-          if (-not $user) {
-            New-LocalUser `
-              -Name $username `
-              -Password $password `
-              -Description "Workflow administrator"
-          }
+          Write-Host "================================"
 
-          Add-LocalGroupMember `
-            -Group "Administrators" `
-            -Member $username `
-            -ErrorAction SilentlyContinue
-
-          Write-Host "Administrator configured."
-
-      - name: Install ngrok
+      - name: Publish Network Summary
         shell: pwsh
         run: |
-          winget install ngrok -s msstore `
-            --accept-source-agreements `
-            --accept-package-agreements
-
-      - name: Configure ngrok
-        shell: pwsh
-        env:
-          NGROK_AUTHTOKEN: ${{ secrets.NGROK_AUTHTOKEN }}
-        run: |
-          if ([string]::IsNullOrWhiteSpace($env:NGROK_AUTHTOKEN)) {
-            throw "NGROK_AUTHTOKEN is missing."
-          }
-
-          ngrok config add-authtoken $env:NGROK_AUTHTOKEN
-
-      - name: Start Local Server
-        shell: pwsh
-        run: |
-          Start-Process python `
-            -ArgumentList "-m http.server 8000"
-
-          Start-Sleep -Seconds 5
-
-      - name: Start Ngrok
-        shell: pwsh
-        run: |
-          Start-Process ngrok `
-            -ArgumentList "http 8000"
-
-          Start-Sleep -Seconds 10
-
-      - name: Get Public Endpoint
-        shell: pwsh
-        run: |
-          $url = $null
-
-          for ($i = 0; $i -lt 30; $i++) {
-            try {
-              $tunnels = Invoke-RestMethod `
-                http://127.0.0.1:4040/api/tunnels
-
-              $url = $tunnels.tunnels |
-                Where-Object {
-                  $_.public_url -like "https://*"
-                } |
-                Select-Object -First 1 -ExpandProperty public_url
-
-              if ($url) { break }
-            }
-            catch {}
-
-            Start-Sleep -Seconds 2
-          }
-
-          if (-not $url) {
-            throw "Unable to obtain ngrok endpoint."
-          }
-
-          Write-Host "NGROK ENDPOINT: $url"
-
-          "## Ngrok Endpoint" >> $env:GITHUB_STEP_SUMMARY
-          "[$url]($url)" >> $env:GITHUB_STEP_SUMMARY
-
-      - name: Keep Workflow Alive
-        shell: pwsh
-        run: |
-          while ($true) {
-            Start-Sleep -Seconds 60
-
-            try {
-              Invoke-RestMethod `
-                http://127.0.0.1:4040/api/tunnels |
-                Out-Null
-            }
-            catch {
-              throw "Ngrok tunnel disconnected."
-            }
-          }
+          "## Windows Runner Network Information" >> $env:GITHUB_STEP_SUMMARY
+          "RDP uses TCP port 3389." >> $env:GITHUB_STEP_SUMMARY
+          "Runner IP addresses are temporary and are not direct RDP connection addresses." >> $env:GITHUB_STEP_SUMMARY
