@@ -1,11 +1,8 @@
 
-name: Windows Runner Network Info
+name: Windows Ngrok
 
 on:
   workflow_dispatch:
-
-permissions:
-  contents: read
 
 jobs:
   windows:
@@ -15,53 +12,55 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Configure RDP Security
+      - name: Install ngrok
         shell: pwsh
         run: |
-          Set-ItemProperty `
-            -Path "HKLM:\System\CurrentControlSet\Control\Terminal Server" `
-            -Name "fDenyTSConnections" `
-            -Value 0
+          winget install ngrok -s msstore `
+            --accept-source-agreements `
+            --accept-package-agreements
 
-          Set-ItemProperty `
-            -Path "HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp" `
-            -Name "UserAuthentication" `
-            -Value 1
+      - name: Configure ngrok
+        shell: pwsh
+        env:
+          NGROK_AUTHTOKEN: ${{ secrets.NGROK_AUTHTOKEN }}
+        run: |
+          ngrok config add-authtoken $env:NGROK_AUTHTOKEN
 
-          Write-Host "RDP configured with NLA."
-
-      - name: Print Network Information
+      - name: Start HTTP application
         shell: pwsh
         run: |
-          Write-Host "===== WINDOWS NETWORK INFO ====="
+          Start-Process python `
+            -ArgumentList "-m http.server 8000"
 
-          Write-Host "`nPrivate IP:"
-          Get-NetIPAddress -AddressFamily IPv4 |
+      - name: Start ngrok endpoint
+        shell: pwsh
+        run: |
+          Start-Process ngrok `
+            -ArgumentList "http 8000"
+
+          Start-Sleep -Seconds 10
+
+          $tunnels = Invoke-RestMethod `
+            http://127.0.0.1:4040/api/tunnels
+
+          $url = $tunnels.tunnels |
             Where-Object {
-              $_.IPAddress -notlike "127.*"
+              $_.public_url -like "https://*"
             } |
-            Select-Object InterfaceAlias, IPAddress
+            Select-Object -First 1 -ExpandProperty public_url
 
-          Write-Host "`nPublic IP:"
-          try {
-            $ip = Invoke-RestMethod `
-              -Uri "https://api.ipify.org"
-            Write-Host $ip
-          }
-          catch {
-            Write-Host "Public IP unavailable"
+          if (-not $url) {
+            throw "Ngrok endpoint unavailable"
           }
 
-          Write-Host "`nRDP port:"
-          Get-NetTCPConnection -LocalPort 3389 `
-            -State Listen `
-            -ErrorAction SilentlyContinue
+          Write-Host "Public endpoint: $url"
 
-          Write-Host "================================"
+          "## Ngrok Endpoint" >> $env:GITHUB_STEP_SUMMARY
+          "[$url]($url)" >> $env:GITHUB_STEP_SUMMARY
 
-      - name: Publish Network Summary
+      - name: Keep workflow alive
         shell: pwsh
         run: |
-          "## Windows Runner Network Information" >> $env:GITHUB_STEP_SUMMARY
-          "RDP uses TCP port 3389." >> $env:GITHUB_STEP_SUMMARY
-          "Runner IP addresses are temporary and are not direct RDP connection addresses." >> $env:GITHUB_STEP_SUMMARY
+          while ($true) {
+            Start-Sleep -Seconds 60
+          }
