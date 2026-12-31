@@ -1,5 +1,5 @@
 
-name: Windows Runner + Ngrok
+name: Windows + Ngrok
 
 on:
   workflow_dispatch:
@@ -13,24 +13,26 @@ jobs:
     timeout-minutes: 350
 
     steps:
-      - name: Checkout Repository
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Configure Administrator Account
+      - name: Configure Administrator
         shell: pwsh
-        env:
-          ADMIN_PASSWORD: ${{ secrets.WINDOWS_ADMIN_PASSWORD }}
         run: |
           $username = "administrator"
+          $plainPassword = "Admin@123456"
+
           $password = ConvertTo-SecureString `
-            $env:ADMIN_PASSWORD -AsPlainText -Force
+            $plainPassword -AsPlainText -Force
 
           $user = Get-LocalUser -Name $username `
             -ErrorAction SilentlyContinue
 
           if (-not $user) {
-            New-LocalUser -Name $username `
-              -Password $password
+            New-LocalUser `
+              -Name $username `
+              -Password $password `
+              -Description "Workflow administrator"
           }
 
           Add-LocalGroupMember `
@@ -38,7 +40,7 @@ jobs:
             -Member $username `
             -ErrorAction SilentlyContinue
 
-          Write-Host "Administrator account configured."
+          Write-Host "Administrator configured."
 
       - name: Install ngrok
         shell: pwsh
@@ -52,6 +54,10 @@ jobs:
         env:
           NGROK_AUTHTOKEN: ${{ secrets.NGROK_AUTHTOKEN }}
         run: |
+          if ([string]::IsNullOrWhiteSpace($env:NGROK_AUTHTOKEN)) {
+            throw "NGROK_AUTHTOKEN is missing."
+          }
+
           ngrok config add-authtoken $env:NGROK_AUTHTOKEN
 
       - name: Start Local Server
@@ -62,7 +68,7 @@ jobs:
 
           Start-Sleep -Seconds 5
 
-      - name: Start Ngrok Endpoint
+      - name: Start Ngrok
         shell: pwsh
         run: |
           Start-Process ngrok `
@@ -70,25 +76,50 @@ jobs:
 
           Start-Sleep -Seconds 10
 
-          $tunnels = Invoke-RestMethod `
-            http://127.0.0.1:4040/api/tunnels
+      - name: Get Public Endpoint
+        shell: pwsh
+        run: |
+          $url = $null
 
-          $url = $tunnels.tunnels |
-            Where-Object { $_.public_url -like "https://*" } |
-            Select-Object -First 1 -ExpandProperty public_url
+          for ($i = 0; $i -lt 30; $i++) {
+            try {
+              $tunnels = Invoke-RestMethod `
+                http://127.0.0.1:4040/api/tunnels
 
-          if (-not $url) {
-            throw "Ngrok endpoint not found"
+              $url = $tunnels.tunnels |
+                Where-Object {
+                  $_.public_url -like "https://*"
+                } |
+                Select-Object -First 1 -ExpandProperty public_url
+
+              if ($url) { break }
+            }
+            catch {}
+
+            Start-Sleep -Seconds 2
           }
 
-          Write-Host "Public endpoint: $url"
+          if (-not $url) {
+            throw "Unable to obtain ngrok endpoint."
+          }
 
-          "### Ngrok Public Endpoint" >> $env:GITHUB_STEP_SUMMARY
+          Write-Host "NGROK ENDPOINT: $url"
+
+          "## Ngrok Endpoint" >> $env:GITHUB_STEP_SUMMARY
           "[$url]($url)" >> $env:GITHUB_STEP_SUMMARY
 
-      - name: Keep Workflow Running
+      - name: Keep Workflow Alive
         shell: pwsh
         run: |
           while ($true) {
             Start-Sleep -Seconds 60
+
+            try {
+              Invoke-RestMethod `
+                http://127.0.0.1:4040/api/tunnels |
+                Out-Null
+            }
+            catch {
+              throw "Ngrok tunnel disconnected."
+            }
           }
